@@ -33,6 +33,13 @@ MASKING_POOL = [
 ]
 
 
+def _norm(number: str) -> str:
+    """Normalise a phone number for comparison: digits only, last 10 digits.
+    Tolerant of '+', spaces, leading 0, and a missing country code."""
+    digits = "".join(c for c in (number or "") if c.isdigit())
+    return digits[-10:] if len(digits) >= 10 else digits
+
+
 @dataclass
 class Session:
     session_id: str
@@ -46,10 +53,12 @@ class Session:
         return now >= self.expires_at
 
     def counterpart(self, caller: str) -> str | None:
-        """Given the caller's real number, return the other party to dial."""
-        if caller == self.fe:
+        """Given the caller's real number, return the other party to dial.
+        Matching is tolerant of phone-number formatting (see `_norm`)."""
+        c = _norm(caller)
+        if c == _norm(self.fe):
             return self.customer
-        if caller == self.customer:
+        if c == _norm(self.customer):
             return self.fe
         return None
 
@@ -61,7 +70,7 @@ class SessionStore:
 
     def _free_masking_number(self) -> str | None:
         for number in MASKING_POOL:
-            existing = self._by_masking.get(number)
+            existing = self._by_masking.get(_norm(number))
             if existing is None or existing.is_expired():
                 return number
         return None
@@ -78,12 +87,12 @@ class SessionStore:
             customer=customer,
             expires_at=datetime.now(timezone.utc) + timedelta(minutes=ttl_minutes),
         )
-        self._by_masking[masking] = session
+        self._by_masking[_norm(masking)] = session
         self._by_id[session.session_id] = session
         return session
 
     def get_active_by_masking(self, masking_number: str) -> Session | None:
-        session = self._by_masking.get(masking_number)
+        session = self._by_masking.get(_norm(masking_number))
         if session is None or session.is_expired():
             return None
         return session
@@ -99,7 +108,7 @@ class SessionStore:
         session = self._by_id.pop(session_id, None)
         if session is None:
             return False
-        self._by_masking.pop(session.masking_number, None)
+        self._by_masking.pop(_norm(session.masking_number), None)
         return True
 
     def purge_expired(self) -> None:
